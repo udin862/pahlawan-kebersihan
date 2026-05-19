@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Pahlawan Kebersihan - Pilah Sampah Nyata</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #222;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            color: black;
+            font-family: 'Comic Sans MS', 'Chalkboard SE', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            aspect-ratio: 800 / 600;
+            background-color: #87CEEB;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        // --- Status Game ---
+        let gameState = 'MENU'; 
+        let score = 0;
+        let feedbackText = "";
+        let feedbackTimer = 0;
+        let feedbackColor = "black";
+
+        // --- Variabel Karakter ---
+        const charW = 60, charH = 80;
+        let playerX = 100, playerY = 400;
+        const playerSpeed = 5;
+        let playerFacingRight = true;
+        let heldTrashType = null; // null jika kosong, 'organik' atau 'anorganik'
+
+        let npcX = 500, npcY = 350;
+        const npcSpeed = 2.5;
+        let hasDroppedTrash = false;
+
+        let trashList = [];
+
+        // --- Posisi Tong Sampah Statis (Di Kanan Jalan) ---
+        const binOrganic = { x: 620, y: 340, w: 50, h: 70, type: 'organik', color: '#2E8B57', label: "ORGANIK (HIJAU)" };
+        const binAnorganic = { x: 710, y: 340, w: 50, h: 70, type: 'anorganik', color: '#1E90FF', label: "ANORGANIK (BIRU)" };
+
+        // --- Tombol UI HP / Layar ---
+        const btnStart = { x: 300, y: 330, w: 200, h: 60 };
+        const btnUp = { x: 100, y: 420, w: 60, h: 60 };
+        const btnDown = { x: 100, y: 520, w: 60, h: 60 };
+        const btnLeft = { x: 30, y: 470, w: 60, h: 60 };
+        const btnRight = { x: 170, y: 470, w: 60, h: 60 };
+
+        // Tombol Aksi HP
+        const btnActionE = { x: 500, y: 460, w: 120, h: 70 }; // Ambil
+        const btnActionR = { x: 640, y: 460, w: 120, h: 70 }; // Buang
+
+        let keysPressed = {};
+
+        // --- Fungsi Penggambar Karakter & Objek (Pixel Art) ---
+        function drawPixelPetugas(x, y, facingRight) {
+            let pw = charW / 6, ph = charH / 8;
+            ctx.fillStyle = "#654321"; ctx.fillRect(x + pw*2, y, pw*2, ph); // Rambut
+            ctx.fillStyle = "#FFE0BD"; ctx.fillRect(x + pw*1.5, y + ph, pw*3, ph*2); // Muka
+            ctx.fillStyle = "black"; 
+            let eyeX = facingRight ? x + pw*3.5 : x + pw*1.5;
+            ctx.fillRect(eyeX, y + ph*1.5, pw, ph); // Mata
+
+            ctx.fillStyle = "#FF8C00"; ctx.fillRect(x + pw, y + ph*3, pw*4, ph*3); // Baju
+            ctx.fillStyle = "yellow"; ctx.fillRect(x + pw, y + ph*4.5, pw*4, ph*0.5); // Rompi
+            ctx.fillStyle = "#00008B"; ctx.fillRect(x + pw*1.5, y + ph*6, pw*3, ph*1); // Celana
+            ctx.fillStyle = "black"; ctx.fillRect(x + pw*1.5, y + ph*7, pw, ph); ctx.fillRect(x + pw*3.5, y + ph*7, pw, ph); // Sepatu
+
+            // JIKA SEDANG MEMBAWA SAMPAH (Gambar kantong/buntalan di tangan petugas)
+            if (heldTrashType) {
+                ctx.fillStyle = heldTrashType === 'organik' ? "#2E8B57" : "#1E90FF";
+                let bagX = facingRight ? x + pw*4.5 : x - pw*1.5;
+                ctx.beginPath(); ctx.arc(bagX + pw, y + ph*4.5, 12, 0, Math.PI*2); ctx.fill();
+            }
+        }
+
+        function drawPixelNPC(x, y) {
+            let pw = charW / 6, ph = charH / 8;
+            ctx.fillStyle = "#4682B4"; ctx.fillRect(x + pw*1.5, y, pw*3, ph);
+            ctx.fillStyle = "#FFE0BD"; ctx.fillRect(x + pw*1.5, y + ph, pw*3, ph*2);
+            ctx.fillStyle = "black"; ctx.fillRect(x + pw*1.5, y + ph*1.5, pw, ph);
+            ctx.fillStyle = "#B22222"; ctx.fillRect(x + pw, y + ph*3, pw*4, ph*3);
+            ctx.fillStyle = "#2F4F4F"; ctx.fillRect(x + pw*1.5, y + ph*6, pw*3, ph*1);
+            ctx.fillStyle = "#646464"; ctx.fillRect(x + pw*1.5, y + ph*7, pw, ph); ctx.fillRect(x + pw*3.5, y + ph*7, pw, ph);
+        }
+
+        function drawTongSampah(bin) {
+            // Badan Tong
+            ctx.fillStyle = bin.color;
+            ctx.beginPath(); ctx.roundRect(bin.x, bin.y, bin.w, bin.h, [5, 5, 0, 0]); ctx.fill();
+            // Tutup Tong
+            ctx.fillStyle = "#333"; ctx.fillRect(bin.x - 4, bin.y - 6, bin.w + 8, 8);
+            // Label Tulisan di Atas Tong Berdiri
+            ctx.fillStyle = "black"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+            ctx.fillText(bin.label, bin.x + bin.w/2, bin.y - 15);
+        }
+
+        // --- Logika Inti Game ---
+        function aksiAmbilE() {
+            if (heldTrashType) {
+                feedbackText = "Tanganmu penuh! Buang dulu ke tong sampah.";
+                feedbackColor = "orange"; feedbackTimer = 60; return;
+            }
+            let pRect = { x: playerX, y: playerY, w: charW, h: charH };
+            let foundIndex = -1;
+
+            for (let i = 0; i < trashList.length; i++) {
+                let t = trashList[i];
+                if (pRect.x < t.x + t.w && pRect.x + pRect.w > t.x && pRect.y < t.y + t.h && pRect.y + pRect.h > t.y) {
+                    foundIndex = i; break;
+                }
+            }
+
+            if (foundIndex !== -1) {
+                heldTrashType = trashList[foundIndex].type;
+                trashList.splice(foundIndex, 1);
+                feedbackText = "Sampah diambil! Bawa ke tong yang cocok.";
+                feedbackColor = "black"; feedbackTimer = 60;
+            } else {
+                feedbackText = "Dekati sampah di jalan lalu tekan AMBIL!";
+                feedbackColor = "gray"; feedbackTimer = 60;
+            }
+        }
+
+        function aksiBuangR() {
+            if (!heldTrashType) {
+                feedbackText = "Kamu tidak sedang membawa sampah apapun.";
+                feedbackColor = "gray"; feedbackTimer = 60; return;
+            }
+
+            let pRect = { x: playerX, y: playerY, w: charW, h: charH };
+            let targetBin = null;
+
+            // Cek apakah player berdiri dekat Tong Organik atau Anorganik
+            [binOrganic, binAnorganic].forEach(bin => {
+                if (pRect.x < bin.x + bin.w + 30 && pRect.x + pRect.w > bin.x - 30 && pRect.y < bin.y + bin.h + 50 && pRect.y + pRect.h > bin.y - 20) {
+                    targetBin = bin;
+                }
+            });
+
+            if (targetBin) {
+                if (heldTrashType === targetBin.type) {
+                    score += 10;
+                    feedbackText = "Bagus! Benar dimasukkan ke tong " + targetBin.type.toUpperCase() + " (+10)";
+                    feedbackColor = "green";
+                } else {
+                    score -= 5;
+                    feedbackText = "Salah Tong! Itu bukan tempat sampah " + heldTrashType.toUpperCase() + " (-5)";
+                    feedbackColor = "red";
+                    if (score < 0) score = 0;
+                }
+                heldTrashType = null; // Tangan kosong kembali setelah dibuang
+                feedbackTimer = 90;
+            } else {
+                feedbackText = "Harus jalan ke DEPAN TONG SAMPAH di ujung kanan dulu!";
+                feedbackColor = "red"; feedbackTimer = 70;
+            }
+        }
+
+        // --- Input Handler Keyboard ---
+        window.addEventListener("keydown", (e) => {
+            keysPressed[e.key.toLowerCase()] = true;
+            if (gameState === 'PLAYING') {
+                if (e.key === "e") aksiAmbilE();
+                if (e.key === "r") aksiBuangR();
+            }
+        });
+        window.addEventListener("keyup", (e) => { keysPressed[e.key.toLowerCase()] = false; });
+
+        // --- Input Handler Sentuh/Mouse HP ---
+        function handlePointer(clientX, clientY) {
+            const rect = canvas.getBoundingClientRect();
+            const clickX = (clientX - rect.left) / (rect.right - rect.left) * 800;
+            const clickY = (clientY - rect.top) / (rect.bottom - rect.top) * 600;
+
+            if (gameState === 'MENU') {
+                if (clickX >= btnStart.x && clickX <= btnStart.x + btnStart.w && clickY >= btnStart.y && clickY <= btnStart.y + btnStart.h) {
+                    gameState = 'PLAYING'; score = 0; trashList = []; playerX = 100; playerY = 400; heldTrashType = null;
+                }
+            } else if (gameState === 'PLAYING') {
+                if (clickX >= btnActionE.x && clickX <= btnActionE.x + btnActionE.w && clickY >= btnActionE.y && clickY <= btnActionE.y + btnActionE.h) {
+                    aksiAmbilE();
+                }
+                if (clickX >= btnActionR.x && clickX <= btnActionR.x + btnActionR.w && clickY >= btnActionR.y && clickY <= btnActionR.y + btnActionR.h) {
+                    aksiBuangR();
+                }
+            }
+        }
+
+        function checkVirtualDPad(clientX, clientY, isDown) {
+            if (gameState !== 'PLAYING') return;
+            const rect = canvas.getBoundingClientRect();
+            const clickX = (clientX - rect.left) / (rect.right - rect.left) * 800;
+            const clickY = (clientY - rect.top) / (rect.bottom - rect.top) * 600;
+
+            keysPressed['w'] = isDown && (clickX >= btnUp.x && clickX <= btnUp.x + btnUp.w && clickY >= btnUp.y && clickY <= btnUp.y + btnUp.h);
+            keysPressed['s'] = isDown && (clickX >= btnDown.x && clickX <= btnDown.x + btnDown.w && clickY >= btnDown.y && clickY <= btnDown.y + btnDown.h);
+            keysPressed['a'] = isDown && (clickX >= btnLeft.x && clickX <= btnLeft.x + btnLeft.w && clickY >= btnLeft.y && clickY <= btnLeft.y + btnLeft.h);
+            keysPressed['d'] = isDown && (clickX >= btnRight.x && clickX <= btnRight.x + btnRight.w && clickY >= btnRight.y && clickY <= btnRight.y + btnRight.h);
+        }
+
+        window.addEventListener("mousedown", (e) => { handlePointer(e.clientX, e.clientY); checkVirtualDPad(e.clientX, e.clientY, true); });
+        window.addEventListener("mouseup", () => { checkVirtualDPad(0, 0, false); });
+        window.addEventListener("touchstart", (e) => { handlePointer(e.touches[0].clientX, e.touches[0].clientY); checkVirtualDPad(e.touches[0].clientX, e.touches[0].clientY, true); });
+        window.addEventListener("touchend", () => { checkVirtualDPad(0, 0, false); });
+
+        // ==========================================
+        // --- GAME LOOP MAIN MECHANIC ---
+        // ==========================================
+        function updateAndRender() {
+            ctx.clearRect(0, 0, 800, 600);
+
+            if (gameState === 'MENU') {
+                ctx.fillStyle = "#87CEEB"; ctx.fillRect(0, 0, 800, 600);
+                ctx.fillStyle = "#228B22"; ctx.fillRect(0, 450, 800, 150);
+                ctx.fillStyle = "#696969"; ctx.fillRect(0, 350, 800, 100);
+
+                ctx.fillStyle = "#191970"; ctx.font = "bold 36px 'Comic Sans MS'"; ctx.textAlign = "center";
+                ctx.fillText("MISI PETUGAS PILAH SAMPAH", 400, 110);
+
+                ctx.font = "18px 'Comic Sans MS'"; ctx.fillStyle = "black";
+                ctx.fillText("Cara Bermain: Ambil sampah berserakan di jalan.", 400, 180);
+                ctx.fillText("Lalu berjalanlah ke ujung kanan untuk membuangnya di tong yang tepat!", 400, 210);
+
+                drawPixelPetugas(370, 240, true);
+
+                ctx.fillStyle = "#FFD700"; ctx.beginPath(); ctx.roundRect(btnStart.x, btnStart.y, btnStart.w, btnStart.h, 15); ctx.fill();
+                ctx.fillStyle = "black"; ctx.font = "bold 22px 'Comic Sans MS'"; ctx.fillText("Mulai Kerja!", 400, 368);
+
+            } else if (gameState === 'PLAYING') {
+                // Pergerakan Player
+                let moveX = 0, moveY = 0;
+                if (keysPressed['a']) { moveX = -playerSpeed; playerFacingRight = false; }
+                if (keysPressed['d']) { moveX = playerSpeed; playerFacingRight = true; }
+                if (keysPressed['w']) moveY = -playerSpeed;
+                if (keysPressed['s']) moveY = playerSpeed;
+
+                playerX += moveX; playerY += moveY;
+
+                // Batasi Area Jalanan
+                if (playerY < 350) playerY = 350;
+                if (playerY > 500 - charH) playerY = 500 - charH;
+                if (playerX < 0) playerX = 0;
+                if (playerX > 800 - charW) playerX = 800 - charW;
+
+                // Logika Pergerakan Pejalan Kaki (NPC)
+                npcX -= npcSpeed;
+                if (npcX < 350 && !hasDroppedTrash) {
+                    let tipeAcaK = Math.random() > 0.5 ? 'organik' : 'anorganik';
+                    trashList.push({ x: npcX + charW/2, y: npcY + charH - 15, w: 25, h: 20, type: tipeAcaK });
+                    hasDroppedTrash = true;
+                }
+                if (npcX < -charW) {
+                    npcX = 800 + Math.random() * 200; npcY = 350; hasDroppedTrash = false;
+                }
+
+                // --- RENDERING LINGKUNGAN ---
+                ctx.fillStyle = "#228B22"; ctx.fillRect(0, 0, 800, 600); // Rumput
+                ctx.fillStyle = "#696969"; ctx.fillRect(0, 350, 800, 150); // Jalanan
+                ctx.fillStyle = "#F0F0F0"; ctx.fillRect(0, 500, 800, 100); // Panel Kontrol Bawah
+
+                // Gambar Dua Tong Sampah Statis di Kanan
+                drawTongSampah(binOrganic);
+                drawTongSampah(binAnorganic);
+
+                // Gambar Sampah di Jalanan
+                trashList.forEach(t => {
+                    ctx.fillStyle = t.type === 'organik' ? "#2E8B57" : "#1E90FF";
+                    ctx.beginPath(); ctx.ellipse(t.x + t.w/2, t.y + t.h/2, t.w/2, t.h/2, 0, 0, Math.PI*2); ctx.fill();
+                    ctx.fillStyle = "white"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+                    ctx.fillText(t.type === 'organik' ? "Daun" : "Botol", t.x + t.w/2, t.y - 5);
+                });
+
+                // Gambar Karakter Manusia
+                drawPixelNPC(npcX, npcY);
+                drawPixelPetugas(playerX, playerY, playerFacingRight);
+
+                // --- TAMPILAN TEXT UI ATAS ---
+                ctx.fillStyle = "black"; ctx.font = "bold 24px 'Comic Sans MS'"; ctx.textAlign = "left";
+                ctx.fillText("Skor: " + score, 20, 35);
+                ctx.font = "14px sans-serif";
+                ctx.fillText("Laptop: WASD (Gerak) | Tombol [E] Ambil Sampah | Tombol [R] Lepas/Buang ke Tong", 20, 65);
+
+                if (feedbackTimer > 0) {
+                    ctx.fillStyle = feedbackColor; ctx.font = "bold 20px 'Comic Sans MS'"; ctx.textAlign = "center";
+                    ctx.fillText(feedbackText, 400, 35); feedbackTimer--;
+                }
+
+                // --- GAMBAR UTILITY VIRTUAL BUTTONS (HP) ---
+                ctx.textAlign = "center";
+                const dpad = [ {b: btnUp, t: "W"}, {b: btnDown, t: "S"}, {b: btnLeft, t: "A"}, {b: btnRight, t: "D"} ];
+                dpad.forEach(d => {
+                    ctx.fillStyle = "#C8C8C8"; ctx.beginPath(); ctx.roundRect(d.b.x, d.b.y, d.b.w, d.b.h, 10); ctx.fill();
+                    ctx.fillStyle = "black"; ctx.font = "bold 18px sans-serif"; ctx.fillText(d.t, d.b.x + d.b.w/2, d.b.y + 36);
+                });
+
+                // Tombol Ambil (E) HP
+                ctx.fillStyle = "#FF8C00"; ctx.beginPath(); ctx.roundRect(btnActionE.x, btnActionE.y, btnActionE.w, btnActionE.h, 12); ctx.fill();
+                ctx.fillStyle = "white"; ctx.font = "bold 15px 'Comic Sans MS'"; ctx.fillText("AMBIL (E)", btnActionE.x + 60, btnActionE.y + 42);
+
+                // Tombol Buang (R) HP
+                ctx.fillStyle = "#4B0082"; ctx.beginPath(); ctx.roundRect(btnActionR.x, btnActionR.y, btnActionR.w, btnActionR.h, 12); ctx.fill();
+                ctx.fillStyle = "white"; ctx.font = "bold 15px 'Comic Sans MS'"; ctx.fillText("BUANG (R)", btnActionR.x + 60, btnActionR.y + 42);
+            }
+            requestAnimationFrame(updateAndRender);
+        }
+
+        requestAnimationFrame(updateAndRender);
+    </script>
+</body>
+</html>
